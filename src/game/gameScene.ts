@@ -318,7 +318,10 @@ export class GameScene extends Scene {
   /** Gzhel levels played since the last boss level (or since level 1), in a row or not:
    *  5 of them turn the next boss level into the rat's bonus stage */
   private readonly gzhelSinceBoss: number;
+  /** Secret bonus stage (only on a boss level: the rat's stage) */
   private readonly bonusStage: boolean;
+  /** A bonus earned for a level without a boss: a regular stage, only the woman sits at the base */
+  private readonly womanStage: boolean;
   private readonly bonusFromStreak: boolean;
   private ufoEscapedThisLevel = false;
 
@@ -359,8 +362,11 @@ export class GameScene extends Scene {
     const cheats = CheatSettings.active;
     const first = this.level === cheats.startLevel;
     isCheatFirstLevel = first;
-    this.bonusStage = applyForce(cheats.bonusLevel, options.bonusStage ?? false, first);
-    this.showGzhelBorder = !this.bonusStage && applyForce(cheats.gzhelLevel, options.gzhelBorder ?? false, first);
+    const bonus = applyForce(cheats.bonusLevel, options.bonusStage ?? false, first);
+    // The bonus stage needs a boss level (the rat's stage); otherwise it's a regular stage with the woman at the base
+    this.bonusStage = bonus && this.isBossLevel;
+    this.womanStage = bonus && !this.isBossLevel;
+    this.showGzhelBorder = !bonus && applyForce(cheats.gzhelLevel, options.gzhelBorder ?? false, first);
     this.alienMode = applyForce(cheats.alienLevel, options.alienMode ?? false, first);
     this.sessionSeed = options.sessionSeed || randomInt(1, 2 ** 31 - 1);
   }
@@ -461,10 +467,11 @@ export class GameScene extends Scene {
     const isBossLevel = this.isBossLevel;
     let resident: Resident;
     if (this.bonusStage) {
-      resident = isBossLevel ? { kind: "rat" } : { kind: "woman" };
+      resident = { kind: "rat" };
       // The rat's stage hides a cheese that appears somewhere between 10 and 70 seconds in
-      if (isBossLevel) this.cheeseSpawnFrame = 600 + Math.floor(Math.random() * 3601);
+      this.cheeseSpawnFrame = 600 + Math.floor(Math.random() * 3601);
     }
+    else if (this.womanStage) resident = { kind: "woman" };
     else if (this.alienMode) resident = { kind: "alien" };
     else if (isBossLevel) resident = { kind: "dog" };
     else resident = { kind: "cat" };
@@ -2969,7 +2976,7 @@ export class GameScene extends Scene {
     // The friend sat out the bonus stage: it comes back on the level after it
     if (this.bonusStage && !CheatSettings.isCrazy) friend = this.returningFriend;
 
-    // Five Gzhel levels in a row open the secret Gorodets bonus stage
+    // Five Gzhel levels in a row open the secret Gorodets bonus stage (the woman's regular stage if the next level has no boss)
     let streak = this.showGzhelBorder ? this.gzhelStreak + 1 : 0;
     // Five Gzhel levels since the last boss level (not necessarily in a row) make the next boss level the rat's stage
     const interval = C.bossLevelInterval;
