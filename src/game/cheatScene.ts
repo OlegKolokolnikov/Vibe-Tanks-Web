@@ -215,7 +215,7 @@ export class CheatScene extends Scene {
       lines = [
         "AUTO: as usual · ALWAYS: every level · ONCE: the first level only · NEVER: off.",
         "Alien + boss = red alien with eyes · bonus + boss = the rat stage.",
-        "The bonus stage wins over Gzhel.",
+        "Bonus, no boss = just the woman · the rat stage wins over Gzhel.",
       ];
     } else if (crazy) {
       lines = [

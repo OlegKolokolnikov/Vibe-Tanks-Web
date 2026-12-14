@@ -366,15 +366,20 @@ export class GameScene extends Scene {
     // The bonus stage needs a boss level (the rat's stage); otherwise it's a regular stage with the woman at the base
     this.bonusStage = bonus && this.isBossLevel;
     this.womanStage = bonus && !this.isBossLevel;
-    this.showGzhelBorder = !bonus && applyForce(cheats.gzhelLevel, options.gzhelBorder ?? false, first);
+    // Only the rat's stage replaces Gzhel: the woman's stage can be a Gzhel level too
+    this.showGzhelBorder = !this.bonusStage && applyForce(cheats.gzhelLevel, options.gzhelBorder ?? false, first);
     this.alienMode = applyForce(cheats.alienLevel, options.alienMode ?? false, first);
     this.sessionSeed = options.sessionSeed || randomInt(1, 2 ** 31 - 1);
   }
 
   /** The boss comes as the last tank of every 10th level (cheats can force it or switch it off) */
   private get isBossLevel(): boolean {
+    return GameScene.isBossLevel(this.level);
+  }
+
+  static isBossLevel(level: number): boolean {
     const cheats = CheatSettings.active;
-    return applyForce(cheats.bossLevel, this.level % C.bossLevelInterval === 0, this.level === cheats.startLevel);
+    return applyForce(cheats.bossLevel, level % C.bossLevelInterval === 0, level === cheats.startLevel);
   }
 
   private get cs(): number {
@@ -439,7 +444,7 @@ export class GameScene extends Scene {
     GameState.isGzhelActive = this.showGzhelBorder;
     GameState.isAlienModeActive = this.alienMode;
     GameState.isBirdStage = this.bonusStage;
-    GameState.arePlayersBirds = this.bonusStage && this.bonusFromStreak && this.isBossLevel;
+    GameState.arePlayersBirds = this.bonusStage && this.bonusFromStreak;
     GameState.isEasyMode = isEasyMode();
     if (this.bonusStage) this.gameLayer.addChild(makeGorodetsBorder());
     else if (this.showGzhelBorder) this.gameLayer.addChild(makeGzhelBorder());
@@ -2979,9 +2984,10 @@ export class GameScene extends Scene {
     // Five Gzhel levels in a row open the secret Gorodets bonus stage (the woman's regular stage if the next level has no boss)
     let streak = this.showGzhelBorder ? this.gzhelStreak + 1 : 0;
     // Five Gzhel levels since the last boss level (not necessarily in a row) make the next boss level the rat's stage
-    const interval = C.bossLevelInterval;
-    const sinceBoss = this.level % interval === 0 ? 0 : this.gzhelSinceBoss + (this.showGzhelBorder ? 1 : 0);
-    const nextIsRatStage = (this.level + 1) % interval === 0 && sinceBoss >= C.gzhelLevelsForBonusStage;
+    // (boss levels as the cheats set them, the same as the level itself decides)
+    const nextIsBoss = GameScene.isBossLevel(this.level + 1);
+    const sinceBoss = this.isBossLevel ? 0 : this.gzhelSinceBoss + (this.showGzhelBorder ? 1 : 0);
+    const nextIsRatStage = nextIsBoss && sinceBoss >= C.gzhelLevelsForBonusStage;
     const streakBonus = streak >= C.gzhelLevelsForBonusStage;
     const nextIsBonus = streakBonus || nextIsRatStage;
     if (nextIsBonus) streak = 0;
@@ -2993,7 +2999,7 @@ export class GameScene extends Scene {
         lives: this.playerTank.lives,
         sessionSeed: this.sessionSeed,
         powerUps,
-        gzhelBorder: earnedGzhel && !nextIsBonus,
+        gzhelBorder: earnedGzhel && !(nextIsBonus && nextIsBoss),
         alienMode: nextAlienMode,
         playerCount: this.playerCount,
         player2Lives: this.player2Tank?.lives ?? 3,
