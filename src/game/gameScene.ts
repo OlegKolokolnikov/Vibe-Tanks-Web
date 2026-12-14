@@ -2207,6 +2207,10 @@ export class GameScene extends Scene {
     const empty: Point[] = [];
     for (let row = 2; row < 24; row++) {
       for (let col = 2; col < 24; col++) {
+        // Not on an enemy spawn area: a tank appearing there would pick it up
+        // while it can't even move yet
+        const atEnemySpawn = row <= 4 && (col <= 4 || (col >= 10 && col <= 15) || col >= 21);
+        if (atEnemySpawn) continue;
         const p = { x: col * ts + ts / 2, y: (C.mapHeight - 1 - row) * ts + ts / 2 };
         if (this.gameMap.getTile(p) === Tile.Empty) empty.push(p);
       }
