@@ -2,6 +2,7 @@ import { randomElement, shuffled, type Point } from "../engine/geometry";
 import { C, EnemyType, boxesOverlap } from "./constants";
 import { Direction } from "./direction";
 import type { GameMap } from "./map";
+import { GameSettings } from "./settings";
 import { GameState } from "./state";
 import { Tank } from "./tank";
 
@@ -76,6 +77,13 @@ export class EnemySpawner {
       powerCount = 5;
     }
 
+    // HARD difficulty: 70% of the tanks are heavy (easy levels can't happen on HARD)
+    const isHard = GameSettings.difficulty === "hard" && !GameState.isEasyMode;
+    if (isHard) {
+      heavyCount = Math.max(heavyCount, Math.round(total * C.hardHeavyShare));
+      powerCount = Math.min(powerCount, Math.max(total - heavyCount, 0));
+    }
+
     // Very short levels still fit
     const heavyFit = Math.min(heavyCount, total);
     const powerFit = Math.min(powerCount, total - heavyFit);
@@ -84,13 +92,17 @@ export class EnemySpawner {
     for (let i = 0; i < powerFit; i++) types.push(EnemyType.Power);
     for (let i = 0; i < total - heavyFit - powerFit; i++) types.push(randomElement(OTHER_TYPES) ?? EnemyType.Regular);
 
-    // Shuffle, but heavy tanks go in the last third
+    // Shuffle, but heavy tanks go in the last third (on HARD they're mixed in from the start)
     const heavy = types.filter((t) => t === EnemyType.Heavy);
     let result: EnemyType[] = shuffled(types.filter((t) => t !== EnemyType.Heavy));
-    heavy.forEach((heavyTank, index) => {
-      const insertPos = result.length - (heavy.length - index - 1);
-      result.splice(Math.max(insertPos, Math.floor((result.length * 2) / 3)), 0, heavyTank);
-    });
+    if (isHard) {
+      result = shuffled([...result, ...heavy]);
+    } else {
+      heavy.forEach((heavyTank, index) => {
+        const insertPos = result.length - (heavy.length - index - 1);
+        result.splice(Math.max(insertPos, Math.floor((result.length * 2) / 3)), 0, heavyTank);
+      });
+    }
 
     // Alien mode: one random heavy tank is replaced by the small alien
     if (GameState.isAlienModeActive) {

@@ -128,9 +128,12 @@ function setConsecutiveLosses(value: number): void {
   GameState.isEasyMode = isEasyMode();
 }
 
-/** Easy mode after 3 losses in a row (cheats can force it or switch it off) */
+/** Easy level: always on EASY difficulty, after 3 losses in a row on NORMAL, never on HARD
+ *  (cheats can force it or switch it off) */
 function isEasyMode(): boolean {
-  return applyForce(CheatSettings.active.easyLevel, consecutiveLosses >= 3, isCheatFirstLevel);
+  const difficulty = GameSettings.difficulty;
+  const natural = difficulty === "easy" || (difficulty === "normal" && consecutiveLosses >= 3);
+  return applyForce(CheatSettings.active.easyLevel, natural, isCheatFirstLevel);
 }
 /** This level is the first of the game (the cheat start level): ONCE cheats apply here only */
 let isCheatFirstLevel = false;

@@ -103,6 +103,7 @@ export const C = {
   // Easter Egg settings
   easterEggLifetime: 600, // 10 seconds
   easterEggLivesBonus: 3, // extra lives when player collects
+  hardHeavyShare: 0.7, // HARD difficulty: share of heavy enemy tanks
   lightningScore: 10000, // A player's score that brings the red lightning
   lightningRainbowFrames: 180, // 3 seconds of rainbow before the level ends
   cheeseLivesBonus: 11, // extra lives from the cheese on the boss bonus stage

@@ -26,6 +26,11 @@ const store = {
   },
 };
 
+/** EASY: every level is an easy level. NORMAL: as usual (easy levels after 3 losses in a row).
+ *  HARD: 70% of the enemy tanks are heavy, and no easy levels. */
+export type Difficulty = "easy" | "normal" | "hard";
+export const DIFFICULTIES: readonly Difficulty[] = ["easy", "normal", "hard"];
+
 export type TankColor = "yellow" | "green" | "blue" | "purple";
 export const TANK_COLORS: readonly TankColor[] = ["yellow", "green", "blue", "purple"];
 
@@ -77,6 +82,15 @@ class GameSettingsStore {
   static readonly reservedKeys = new Set(["Escape", "KeyP"]);
 
   /** Whether fire button and joystick positions are swapped */
+  /** Game difficulty (default NORMAL) */
+  get difficulty(): Difficulty {
+    const saved = store.get("difficulty");
+    return DIFFICULTIES.includes(saved as Difficulty) ? (saved as Difficulty) : "normal";
+  }
+  set difficulty(value: Difficulty) {
+    store.set("difficulty", value);
+  }
+
   get controlsSwapped(): boolean {
     return store.get("controlsSwapped") === "1";
   }

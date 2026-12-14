@@ -6,7 +6,7 @@ import type { Color } from "../engine/color";
 import type { Point, Rect } from "../engine/geometry";
 import { ControlsScene } from "./controlsScene";
 import { MenuScene, createMenuButton, namedNodeAt } from "./menuScene";
-import { GameSettings, SettingsInfo, TANK_COLORS, TankColors, type TankColor } from "./settings";
+import { DIFFICULTIES, GameSettings, SettingsInfo, TANK_COLORS, TankColors, type Difficulty, type TankColor } from "./settings";
 import { SoundManager } from "./sound";
 
 const SEGMENT_WIDTH = 14;
@@ -24,6 +24,7 @@ function label(text: string, fontName: string, fontSize: number, color: Color, p
 
 export class OptionsScene extends Scene {
   private controlsToggle = new Node();
+  private difficultyButtons = new Map<Difficulty, Node>();
   /** Color buttons per player (index 0 = player 1, 1 = player 2) */
   private colorButtons: Map<TankColor, Node>[] = [new Map(), new Map()];
   private tankPreviews: Node[] = [];
@@ -47,6 +48,7 @@ export class OptionsScene extends Scene {
     this.setupControlsSection();
     this.setupVolumeSection();
     this.setupColorSection();
+    this.setupDifficultySection();
 
     const back = createMenuButton("BACK", { x: width / 2 - 95, y: height * 0.1 }, 160, 45, 22);
     back.name = "backButton";
@@ -105,6 +107,44 @@ export class OptionsScene extends Scene {
     }
     const lbl = node.childNode("label") as LabelNode | null;
     if (lbl) lbl.fontColor = isSelected ? Colors.white : Colors.gray;
+  }
+
+  // MARK: - Difficulty
+
+  /** One row under the tank colors, above the bottom buttons */
+  private setupDifficultySection(): void {
+    const rowY = this.size.height * 0.22 - 5;
+    const buttonWidth = 92;
+    const spacing = 100;
+    const labelWidth = 105;
+    const startX = this.rightColumnX - (labelWidth + DIFFICULTIES.length * spacing) / 2;
+
+    const title = label("Difficulty", "Helvetica-Bold", 20, Colors.white, { x: startX, y: rowY });
+    title.horizontalAlignmentMode = "left";
+    title.verticalAlignmentMode = "center";
+    this.addChild(title);
+
+    DIFFICULTIES.forEach((difficulty, index) => {
+      const button = new Node();
+      button.position = { x: startX + labelWidth + spacing * index + buttonWidth / 2, y: rowY };
+      button.name = `difficulty_${difficulty}`;
+      const bg = ShapeNode.rect(buttonWidth, 32, 6);
+      bg.lineWidth = 2;
+      bg.name = "bg";
+      button.addChild(bg);
+      const text = label(difficulty.toUpperCase(), "Helvetica-Bold", 16, Colors.gray, { x: 0, y: 0 });
+      text.verticalAlignmentMode = "center";
+      text.name = "label";
+      button.addChild(text);
+      this.addChild(button);
+      this.difficultyButtons.set(difficulty, button);
+    });
+    this.updateDifficultyButtons();
+  }
+
+  private updateDifficultyButtons(): void {
+    const current = GameSettings.difficulty;
+    for (const [difficulty, button] of this.difficultyButtons) this.updateToggleVisual(button, difficulty === current);
   }
 
   // MARK: - Volume
@@ -333,6 +373,12 @@ export class OptionsScene extends Scene {
         return this.setControlsSwapped(true);
       case "fireRight":
         return this.setControlsSwapped(false);
+    }
+    const level = name?.match(/^difficulty_(\w+)$/);
+    if (level) {
+      GameSettings.difficulty = level[1] as Difficulty;
+      this.updateDifficultyButtons();
+      return;
     }
     const match = name?.match(/^color([01])_(\w+)$/);
     if (match) this.setTankColor(match[2] as TankColor, Number(match[1]));
