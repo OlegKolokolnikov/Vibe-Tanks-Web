@@ -105,8 +105,12 @@ export class EnemySpawner {
     }
 
     // Alien mode: one random heavy tank is replaced by the small alien
+    // (never the last one on a boss level: that slot becomes the boss below)
+    const lastSlotIsBoss = this.hasBoss && result.length > 0;
     if (GameState.isAlienModeActive) {
-      const heavyIndices = result.map((t, i) => (t === EnemyType.Heavy ? i : -1)).filter((i) => i >= 0);
+      const heavyIndices = result
+        .map((t, i) => (t === EnemyType.Heavy && !(lastSlotIsBoss && i === result.length - 1) ? i : -1))
+        .filter((i) => i >= 0);
       const alienIndex = randomElement(heavyIndices);
       if (alienIndex !== undefined) result[alienIndex] = EnemyType.Alien;
     }
@@ -115,7 +119,7 @@ export class EnemySpawner {
     if (GameState.isBirdStage) result = result.map((t) => (t === EnemyType.Alien ? EnemyType.Alien : EnemyType.Power));
 
     // Boss level: the very last tank is the boss
-    if (this.hasBoss && result.length) result[result.length - 1] = EnemyType.Boss;
+    if (lastSlotIsBoss) result[result.length - 1] = EnemyType.Boss;
     return result;
   }
 
