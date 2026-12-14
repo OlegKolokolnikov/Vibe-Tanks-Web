@@ -48,6 +48,10 @@ class SeededRandom {
   }
 }
 
+/** Every level has a theme (see GameMap.themeForLevel) */
+const THEMES = ["city", "river", "forest", "fortress", "winter", "maze", "islands"] as const;
+type Theme = (typeof THEMES)[number];
+
 /** Game map with tile-based terrain */
 export class GameMap extends Node {
   private static textureCache = new Map<Tile, Texture>();
@@ -64,14 +68,18 @@ export class GameMap extends Node {
     return { width: this.mapWidth * this.tileSize, height: this.mapHeight * this.tileSize };
   }
 
-  constructor(level = 1, seed = 0, twoPlayers = false) {
+  /** Seed of the whole game: shuffles the theme order from level 8 on */
+  private readonly sessionSeed: number;
+
+  constructor(level = 1, seed = 0, twoPlayers = false, sessionSeed = 0) {
     super();
+    this.sessionSeed = sessionSeed;
     this.clearsPlayer2Spawn = twoPlayers;
     this.tiles = Array.from({ length: this.mapHeight }, () => new Array<Tile>(this.mapWidth).fill(Tile.Empty));
     this.random = new SeededRandom(seed !== 0 ? seed : Math.floor(Math.random() * 2 ** 52));
 
     GameMap.generateTexturesIfNeeded(this.tileSize);
-    this.generateLevel();
+    this.generateLevel(level);
 
     // Ground tiles under the tanks; forest above them (z 15)
     this.addChild(new CustomNode((ctx) => this.drawTiles(ctx, false)));
@@ -98,46 +106,59 @@ export class GameMap extends Node {
 
   // MARK: Level generation
 
-  private generateLevel(): void {
-    for (let row = 0; row < this.mapHeight; row++) this.tiles[row].fill(Tile.Empty);
+  /** 0 on level 1, rising to 1 by level 13: more walls, and more of them steel */
+  private toughness = 0;
 
-    // Border walls (steel)
-    for (let i = 0; i < this.mapWidth; i++) {
-      this.tiles[0][i] = Tile.Steel;
-      this.tiles[this.mapHeight - 1][i] = Tile.Steel;
+  /**
+   * Levels 1-7 show the themes in their fixed order, easiest first. From level 8 on,
+   * every round of 7 levels uses each theme once in an order shuffled per game, and a
+   * round never starts with the theme the previous round ended on.
+   */
+  private themeForLevel(level: number): Theme {
+    const count = THEMES.length;
+    if (level <= count) return THEMES[level - 1];
+    let order = [...THEMES];
+    let previousLast = THEMES[count - 1];
+    const rounds = Math.floor((level - 1) / count);
+    for (let round = 1; round <= rounds; round++) {
+      const shuffler = new SeededRandom((this.sessionSeed + round * 7919) % 2 ** 52);
+      order = [...THEMES];
+      for (let i = count - 1; i > 0; i--) {
+        const j = Math.floor(shuffler.next() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      if (order[0] === previousLast) [order[0], order[count - 1]] = [order[count - 1], order[0]];
+      previousLast = order[count - 1];
     }
-    for (let i = 0; i < this.mapHeight; i++) {
-      this.tiles[i][0] = Tile.Steel;
-      this.tiles[i][this.mapWidth - 1] = Tile.Steel;
+    return order[(level - 1) % count];
+  }
+
+  private generateLevel(levelNumber: number): void {
+    // Empty field inside a steel border
+    for (let row = 0; row < this.mapHeight; row++) {
+      for (let col = 0; col < this.mapWidth; col++) {
+        const border = row === 0 || row === this.mapHeight - 1 || col === 0 || col === this.mapWidth - 1;
+        this.tiles[row][col] = border ? Tile.Steel : Tile.Empty;
+      }
     }
 
-    // 2-4 main geometric structures
-    const numMainStructures = 2 + this.randomInt(0, 2);
-    for (let i = 0; i < numMainStructures; i++) this.generateGeometricShape();
+    const level = Math.max(1, levelNumber);
+    this.toughness = Math.min(1, (level - 1) / 12);
+    switch (this.themeForLevel(level)) {
+      case "city": this.generateCity(); break;
+      case "river": this.generateRiver(); break;
+      case "forest": this.generateForest(); break;
+      case "fortress": this.generateFortress(); break;
+      case "winter": this.generateWinter(); break;
+      case "maze": this.generateMaze(); break;
+      case "islands": this.generateIslands(); break;
+    }
 
-    if (this.randomDouble() < 0.7) this.generateSymmetricPattern();
+    // Not too bare: later levels have more to hide behind and shoot through
+    this.fillUp(0.66 - 0.08 * this.toughness);
 
-    const numCorridors = 1 + this.randomInt(0, 2);
-    for (let i = 0; i < numCorridors; i++) this.generateCorridor();
-
-    // Water features - at least 10% of the playable area
-    const numWater = 4 + this.randomInt(0, 3);
-    for (let i = 0; i < numWater; i++) this.generateWaterFeature();
-    this.ensureMinimumWaterCoverage();
-
-    const numTrees = 1 + this.randomInt(0, 2);
-    for (let i = 0; i < numTrees; i++) this.generateTreePatch();
-
-    // Ice patches - at least 10% of the playable area
-    const numIce = 5 + this.randomInt(0, 4);
-    for (let i = 0; i < numIce; i++) this.generateIcePatch();
-    this.ensureMinimumIceCoverage();
-
-    const numScattered = 5 + this.randomInt(0, 9);
-    for (let i = 0; i < numScattered; i++) this.generateScatteredBlocks();
-
-    // Less than 50% empty
-    this.ensureMinimumContent();
+    // The themes are mirrored left/right; a little battle damage keeps them from looking sterile
+    this.weather();
 
     // Spawn areas after every shape, so nothing is placed over them again
     this.clearSpawnAreas();
@@ -145,6 +166,342 @@ export class GameMap extends Node {
     this.createBaseProtection();
     // Never lock anyone in: open a way through steel/water if a spawn is cut off
     this.ensureSpawnsReachable();
+  }
+
+  // MARK: Themes
+
+  /** City: wall blocks on a regular street grid, the classic look */
+  private generateCity(): void {
+    // 2x2 blocks with one-tile streets between them, a wider avenue down the middle
+    const blockRows = [4, 7, 10, 13, 16, 19];
+    const blockCols = [1, 4, 7, 10];
+    const skipChance = 0.12 - 0.08 * this.toughness;
+    for (const row of blockRows) {
+      blockCols.forEach((col, index) => {
+        const roll = this.randomDouble();
+        if (roll < skipChance) return;
+        if (roll < skipChance + 0.1) {
+          this.fillRect(row, col, 2, 2, Tile.Forest);
+          return;
+        }
+        const type = this.wallType();
+        const shape = this.randomInt(0, 9);
+        if (shape <= 3) this.fillRect(row, col, 2, 2, type); // Square block
+        else if (shape === 4) this.fillRect(row - 1, col, 3, 2, type); // Tower
+        else if (shape === 5) this.fillRect(row, col, 1, 2, type); // Low wall
+        else if (shape === 6) this.fillRect(row, col, 2, 1, type); // Post
+        else {
+          // Long wall joining this block to the next one across the street
+          const width = index < blockCols.length - 1 ? 5 : 2;
+          this.fillRect(row, col, 1, width, type);
+        }
+      });
+    }
+    // A frozen street or two
+    const streets = this.randomInt(0, 2);
+    for (let i = 0; i < streets; i++) {
+      const row = this.pick([6, 9, 12, 15]);
+      const start = this.randomInt(1, 6);
+      this.fillRect(row, start, 1, this.randomInt(4, 8), Tile.Ice);
+    }
+  }
+
+  /** River: a wide river across the middle with fords of ice; fortified banks */
+  private generateRiver(): void {
+    const top = 10 + this.randomInt(0, 3);
+    let offset = 0;
+    const riverRow = new Array<number>(this.mapWidth).fill(top);
+    for (let col = 1; col <= this.mapWidth / 2 - 1; col++) {
+      if (this.randomDouble() < 0.35) {
+        offset = Math.max(-1, Math.min(1, offset + (this.randomBool() ? 1 : -1)));
+      }
+      riverRow[col] = top + offset;
+      this.put(top + offset, col, Tile.Water);
+      this.put(top + offset + 1, col, Tile.Water);
+      // Wide stretches
+      if (this.randomDouble() < 0.25) this.put(top + offset + 2, col, Tile.Water);
+    }
+
+    // Fords: 2 tiles wide, one in each outer third (mirrored), sometimes one in the middle
+    const fords = [this.randomInt(2, 4), this.randomInt(7, 9)];
+    if (this.randomBool()) fords.push(11);
+    for (const ford of fords) {
+      for (let col = ford; col <= ford + 1; col++) {
+        const r = riverRow[Math.min(col, this.mapWidth / 2 - 1)];
+        for (let row = r - 1; row <= r + 3; row++) {
+          if (this.tiles[row][col] === Tile.Water) this.put(row, col, Tile.Ice);
+        }
+      }
+      // Bridgehead cover on both banks
+      const r = riverRow[ford];
+      const cover = this.wallType();
+      this.put(r - 2, ford - 1, cover);
+      this.put(r - 2, ford + 2, cover);
+      this.put(r + 4, ford - 1, this.wallType());
+      this.put(r + 4, ford + 2, this.wallType());
+    }
+
+    // North bank: scattered blocks and woods; south bank: walls guarding the base
+    this.scatterPieces(4, top - 3, 5 + Math.floor(4 * this.toughness));
+    this.scatterPieces(top + 5, 21, 5 + Math.floor(4 * this.toughness));
+    this.paintBlob(4, top - 2, 1, 12, 0.38, Tile.Forest);
+  }
+
+  /** Forest: big woods to hide in, with walls hidden inside them */
+  private generateForest(): void {
+    const woods = this.blob(3, 21, 1, 12, 0.5);
+    for (let row = 3; row <= 21; row++) {
+      for (let col = 1; col <= 12; col++) {
+        if (!woods[row][col]) continue;
+        this.put(row, col, this.randomDouble() < 0.1 + 0.08 * this.toughness ? this.wallType() : Tile.Forest);
+      }
+    }
+    this.scatterPieces(4, 20, 4 + Math.floor(4 * this.toughness), true);
+  }
+
+  /** Fortress: the base sits inside a walled keep behind a moat; towers guard the field */
+  private generateFortress(): void {
+    // Keep: a double brick wall with gates in front and at the sides, steel corner towers
+    const wallRow = 16;
+    this.fillRect(wallRow, 4, 2, 9, Tile.Brick);
+    this.fillRect(wallRow, 4, 6, 2, Tile.Brick);
+    this.fillRect(wallRow, 8, 2, 2, Tile.Empty); // Front gate
+    this.fillRect(19, 4, 2, 2, Tile.Empty); // Side gate
+    this.fillRect(wallRow - 1, 3, 2, 2, this.steelOr(Tile.Brick)); // Corner towers
+    this.put(wallRow, 7, this.steelOr(Tile.Brick)); // Gate posts
+    this.put(wallRow, 10, this.steelOr(Tile.Brick));
+
+    // Moat in front of the keep, crossed by bridges
+    const moatRow = 12 + this.randomInt(0, 1);
+    for (let col = 1; col <= 12; col++) {
+      this.put(moatRow, col, Tile.Water);
+      this.put(moatRow + 1, col, Tile.Water);
+    }
+    for (const bridge of [this.randomInt(2, 4), this.randomInt(7, 10)]) {
+      this.fillRect(moatRow, bridge, 2, 2, Tile.Empty);
+      this.put(moatRow - 1, bridge - 1, Tile.Brick); // Bridge guard posts
+      this.put(moatRow - 1, bridge + 2, Tile.Brick);
+    }
+
+    // Watchtowers out in the field: steel core in brick
+    const towers = 3 + Math.floor(2 * this.toughness);
+    for (let i = 0; i < towers; i++) {
+      const row = this.randomInt(4, moatRow - 4);
+      const col = this.randomInt(1, 10);
+      this.fillRect(row, col, 2, 2, Tile.Brick);
+      this.put(row + this.randomInt(0, 1), col + this.randomInt(0, 1), this.steelOr(Tile.Brick));
+    }
+    // Palisade walls between the towers
+    this.scatterPieces(4, moatRow - 2, 3 + Math.floor(3 * this.toughness), true);
+    this.paintBlob(3, moatRow - 1, 1, 12, 0.4, Tile.Forest, true);
+    // Courtyard: a little cover around the player's spawn
+    this.scatterPieces(19, 21, 2);
+  }
+
+  /** Winter: ice fields, frozen ponds and steel posts to slide into */
+  private generateWinter(): void {
+    this.paintBlob(3, 21, 1, 12, 0.55, Tile.Ice);
+    // Frozen ponds: open water with an icy rim
+    const ponds = this.randomInt(1, 2);
+    for (let i = 0; i < ponds; i++) {
+      const row = this.randomInt(5, 16);
+      const col = this.randomInt(2, 9);
+      this.fillRect(row - 1, col - 1, 4, 4, Tile.Ice);
+      this.fillRect(row, col, 2, 2, Tile.Water);
+    }
+    // Steel posts and snow walls
+    const posts = 5 + Math.floor(5 * this.toughness);
+    for (let i = 0; i < posts; i++) {
+      const row = this.randomInt(4, 20);
+      const col = this.randomInt(1, 12);
+      this.put(row, col, this.randomDouble() < 0.4 + 0.3 * this.toughness ? Tile.Steel : Tile.Brick);
+    }
+    this.scatterPieces(4, 20, 2 + Math.floor(2 * this.toughness));
+    // A few pine clusters
+    const pines = this.randomInt(2, 3);
+    for (let i = 0; i < pines; i++) {
+      const row = this.randomInt(4, 19);
+      const col = this.randomInt(1, 10);
+      this.fillRect(row, col, 2, 2, Tile.Forest);
+    }
+  }
+
+  /** Maze: rooms joined by passages, carved out of brick (shoot your own shortcuts) */
+  private generateMaze(): void {
+    const cellRows = [4, 7, 10, 13, 16, 19]; // Each room is 2x2 tiles, walls are 1 tile
+    const cellCols = [1, 4, 7, 10];
+    for (let row = 3; row <= 21; row++) {
+      for (let col = 1; col <= 12; col++) {
+        this.put(row, col, this.randomDouble() < this.steelChance * 0.6 ? Tile.Steel : Tile.Brick);
+      }
+    }
+    const carveRoom = (r: number, c: number) => this.fillRect(cellRows[r], cellCols[c], 2, 2, Tile.Empty);
+    const carveWall = (r: number, c: number, dr: number, dc: number) => {
+      if (dr !== 0) this.fillRect(cellRows[r] + (dr > 0 ? 2 : -1), cellCols[c], 1, 2, Tile.Empty);
+      else this.fillRect(cellRows[r], cellCols[c] + (dc > 0 ? 2 : -1), 2, 1, Tile.Empty);
+    };
+    // Random depth-first maze over the rooms
+    const visited = cellRows.map(() => cellCols.map(() => false));
+    const stack: [number, number][] = [[0, 0]];
+    visited[0][0] = true;
+    carveRoom(0, 0);
+    while (stack.length > 0) {
+      const [r, c] = stack[stack.length - 1];
+      const options = ([[-1, 0], [1, 0], [0, -1], [0, 1]] as [number, number][]).filter(([dr, dc]) => {
+        const nr = r + dr;
+        const nc = c + dc;
+        return nr >= 0 && nr < cellRows.length && nc >= 0 && nc < cellCols.length && !visited[nr][nc];
+      });
+      if (options.length === 0) {
+        stack.pop();
+        continue;
+      }
+      const [dr, dc] = this.pick(options);
+      carveWall(r, c, dr, dc);
+      carveRoom(r + dr, c + dc);
+      visited[r + dr][c + dc] = true;
+      stack.push([r + dr, c + dc]);
+    }
+    // Knock out extra walls so there are loops, not just dead ends
+    for (let r = 0; r < cellRows.length; r++) {
+      for (let c = 0; c < cellCols.length; c++) {
+        if (r + 1 < cellRows.length && this.randomDouble() < 0.2) carveWall(r, c, 1, 0);
+        if (c + 1 < cellCols.length && this.randomDouble() < 0.2) carveWall(r, c, 0, 1);
+      }
+    }
+    // Doors: to the top, to the bottom and across the middle
+    for (const c of new Set([this.randomInt(0, 3), this.randomInt(0, 3)])) carveWall(0, c, -1, 0);
+    for (const c of new Set([this.randomInt(0, 3), this.randomInt(0, 3)])) carveWall(cellRows.length - 1, c, 1, 0);
+    for (const r of new Set([this.randomInt(0, 5), this.randomInt(0, 5)])) carveWall(r, cellCols.length - 1, 0, 1);
+    // Dark rooms (forest) and slippery rooms (ice)
+    for (let r = 0; r < cellRows.length; r++) {
+      for (let c = 0; c < cellCols.length; c++) {
+        const roll = this.randomDouble();
+        if (roll < 0.12) this.fillRect(cellRows[r], cellCols[c], 2, 2, Tile.Forest);
+        else if (roll < 0.2) this.fillRect(cellRows[r], cellCols[c], 2, 2, Tile.Ice);
+      }
+    }
+  }
+
+  /** Islands: lakes with wooded shores; the land between them is fortified */
+  private generateIslands(): void {
+    const lakes = this.blob(4, 20, 1, 12, 0.52, 4);
+    for (let row = 4; row <= 20; row++) {
+      for (let col = 1; col <= 12; col++) if (lakes[row][col]) this.put(row, col, Tile.Water);
+    }
+    // Wooded shores
+    for (let row = 3; row <= 20; row++) {
+      for (let col = 1; col <= 12; col++) {
+        if (this.tiles[row][col] !== Tile.Empty || this.randomDouble() >= 0.45) continue;
+        const nearWater = [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dr, dc]) => this.tiles[row + dr][col + dc] === Tile.Water);
+        if (nearWater) this.put(row, col, Tile.Forest);
+      }
+    }
+    this.scatterPieces(4, 21, 8 + Math.floor(5 * this.toughness), true);
+  }
+
+  // MARK: Theme helpers
+
+  private pick<T>(items: T[]): T {
+    return items[this.randomInt(0, items.length - 1)];
+  }
+
+  /** Chance that a wall is steel: low on early levels, higher later */
+  private get steelChance(): number {
+    return 0.08 + 0.27 * this.toughness;
+  }
+
+  private wallType(): Tile {
+    return this.randomDouble() < this.steelChance ? Tile.Steel : Tile.Brick;
+  }
+
+  /** Steel on later levels, otherwise the given type */
+  private steelOr(type: Tile): Tile {
+    return this.randomDouble() < 0.3 + 0.7 * this.toughness ? Tile.Steel : type;
+  }
+
+  /** Place a tile on the left half and its mirror image on the right */
+  private put(row: number, col: number, type: Tile): void {
+    this.placeTile(row, col, type);
+    this.placeTile(row, this.mapWidth - 1 - col, type);
+  }
+
+  /** Mirrored rectangle (row, col = top-left corner on the left half) */
+  private fillRect(row: number, col: number, height: number, width: number, type: Tile): void {
+    for (let r = row; r < row + height; r++) {
+      for (let c = col; c < col + width && c <= this.mapWidth / 2 - 1; c++) this.put(r, c, type);
+    }
+  }
+
+  /** Small wall pieces (block, wall, post, single) at random spots, mirrored */
+  private scatterPieces(rowLo: number, rowHi: number, count: number, onlyOnEmpty = false): void {
+    if (rowLo > rowHi) return;
+    const shapes: [number, number][] = [[2, 2], [1, 3], [3, 1], [1, 1], [1, 2], [2, 1]];
+    for (let i = 0; i < count; i++) {
+      const [h, w] = this.pick(shapes);
+      const row = this.randomInt(rowLo, rowHi);
+      const col = this.randomInt(1, this.mapWidth / 2 - 1);
+      if (onlyOnEmpty && this.tiles[row][col] !== Tile.Empty) continue;
+      this.fillRect(row, col, h, w, this.wallType());
+    }
+  }
+
+  /** Organic patches: random noise smoothed by a cellular automaton (left half only) */
+  private blob(rowLo: number, rowHi: number, colLo: number, colHi: number, fill: number, steps = 3): boolean[][] {
+    let cells = Array.from({ length: this.mapHeight }, () => new Array<boolean>(this.mapWidth).fill(false));
+    for (let r = rowLo; r <= rowHi; r++) for (let c = colLo; c <= colHi; c++) cells[r][c] = this.randomDouble() < fill;
+    const inside = (r: number, c: number) => r >= rowLo && r <= rowHi && c >= colLo && c <= colHi;
+    for (let step = 0; step < steps; step++) {
+      const next = cells.map((row) => [...row]);
+      for (let r = rowLo; r <= rowHi; r++) {
+        for (let c = colLo; c <= colHi; c++) {
+          let neighbours = 0;
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              if ((dr !== 0 || dc !== 0) && inside(r + dr, c + dc) && cells[r + dr][c + dc]) neighbours++;
+            }
+          }
+          next[r][c] = neighbours >= 5 || (cells[r][c] && neighbours >= 4);
+        }
+      }
+      cells = next;
+    }
+    return cells;
+  }
+
+  private paintBlob(rowLo: number, rowHi: number, colLo: number, colHi: number, fill: number, type: Tile, onlyOnEmpty = false): void {
+    if (rowLo > rowHi) return;
+    const cells = this.blob(rowLo, rowHi, colLo, colHi, fill);
+    for (let r = rowLo; r <= rowHi; r++) {
+      for (let c = colLo; c <= colHi; c++) {
+        if (cells[r][c] && (!onlyOnEmpty || this.tiles[r][c] === Tile.Empty)) this.put(r, c, type);
+      }
+    }
+  }
+
+  /** Add mirrored wall pieces on open ground until no more than `target` of the field is empty */
+  private fillUp(target: number): void {
+    const emptyShare = () => {
+      let empty = 0;
+      for (let row = 1; row <= this.mapHeight - 2; row++) {
+        for (let col = 1; col <= this.mapWidth - 2; col++) if (this.tiles[row][col] === Tile.Empty) empty++;
+      }
+      return empty / ((this.mapHeight - 2) * (this.mapWidth - 2));
+    };
+    for (let attempts = 0; emptyShare() > target && attempts < 40; attempts++) {
+      this.scatterPieces(4, 21, 1, true);
+    }
+  }
+
+  /** Battle damage: knock out a few bricks and trees here and there (not mirrored) */
+  private weather(): void {
+    const chance = 0.02 + 0.05 * this.randomDouble();
+    for (let row = 1; row <= this.mapHeight - 2; row++) {
+      for (let col = 1; col <= this.mapWidth - 2; col++) {
+        const tile = this.tiles[row][col];
+        if ((tile === Tile.Brick || tile === Tile.Forest) && this.randomDouble() < chance) this.tiles[row][col] = Tile.Empty;
+      }
+    }
   }
 
   // MARK: Reachability
@@ -216,378 +573,6 @@ export class GameMap extends Node {
     }
   }
 
-  // MARK: Geometric shapes
-
-  private generateGeometricShape(): void {
-    const shapeType = this.randomInt(0, 7);
-    const centerCol = 4 + this.randomInt(0, this.mapWidth - 9);
-    const centerRow = 5 + this.randomInt(0, this.mapHeight - 15);
-    const type = this.randomDouble() < 0.75 ? Tile.Brick : Tile.Steel;
-
-    switch (shapeType) {
-      case 0:
-        this.generateHollowRectangle(centerRow, centerCol, type);
-        break;
-      case 1:
-        this.generateCross(centerRow, centerCol, type);
-        break;
-      case 2:
-        this.generateDiamond(centerRow, centerCol, type);
-        break;
-      case 3:
-        this.generateLShape(centerRow, centerCol, type);
-        break;
-      case 4:
-        this.generateTShape(centerRow, centerCol, type);
-        break;
-      case 5:
-        this.generateUShape(centerRow, centerCol, type);
-        break;
-      case 6:
-        this.generateZigzag(centerRow, centerCol, type);
-        break;
-      default:
-        this.generateSpiral(centerRow, centerCol, type);
-    }
-  }
-
-  private generateHollowRectangle(startRow: number, startCol: number, type: Tile): void {
-    const w = 4 + this.randomInt(0, 3);
-    const h = 3 + this.randomInt(0, 2);
-    for (let col = startCol; col < startCol + w; col++) {
-      this.placeTile(startRow, col, type);
-      this.placeTile(startRow + h - 1, col, type);
-    }
-    for (let row = startRow; row < startRow + h; row++) {
-      this.placeTile(row, startCol, type);
-      this.placeTile(row, startCol + w - 1, type);
-    }
-    // Opening
-    switch (this.randomInt(0, 3)) {
-      case 0:
-        this.placeTile(startRow, startCol + Math.floor(w / 2), Tile.Empty);
-        break;
-      case 1:
-        this.placeTile(startRow + h - 1, startCol + Math.floor(w / 2), Tile.Empty);
-        break;
-      case 2:
-        this.placeTile(startRow + Math.floor(h / 2), startCol, Tile.Empty);
-        break;
-      default:
-        this.placeTile(startRow + Math.floor(h / 2), startCol + w - 1, Tile.Empty);
-    }
-  }
-
-  private generateCross(centerRow: number, centerCol: number, type: Tile): void {
-    const armLength = 2 + this.randomInt(0, 2);
-    for (let i = -armLength; i <= armLength; i++) {
-      this.placeTile(centerRow + i, centerCol, type);
-      this.placeTile(centerRow, centerCol + i, type);
-    }
-  }
-
-  private generateDiamond(centerRow: number, centerCol: number, type: Tile): void {
-    const size = 2 + this.randomInt(0, 1);
-    for (let i = 0; i <= size; i++) {
-      this.placeTile(centerRow - i, centerCol - (size - i), type);
-      this.placeTile(centerRow - i, centerCol + (size - i), type);
-      this.placeTile(centerRow + i, centerCol - (size - i), type);
-      this.placeTile(centerRow + i, centerCol + (size - i), type);
-    }
-  }
-
-  private generateLShape(startRow: number, startCol: number, type: Tile): void {
-    const vertLen = 3 + this.randomInt(0, 2);
-    const horizLen = 3 + this.randomInt(0, 2);
-    const flipped = this.randomBool();
-    const rotated = this.randomBool();
-    for (let i = 0; i < vertLen; i++) {
-      const col = flipped ? startCol + horizLen - 1 : startCol;
-      this.placeTile(startRow + i, col, type);
-    }
-    const horizRow = rotated ? startRow : startRow + vertLen - 1;
-    for (let i = 0; i < horizLen; i++) this.placeTile(horizRow, startCol + i, type);
-  }
-
-  private generateTShape(startRow: number, startCol: number, type: Tile): void {
-    const topWidth = 4 + this.randomInt(0, 2);
-    const stemHeight = 2 + this.randomInt(0, 2);
-    for (let i = 0; i < topWidth; i++) this.placeTile(startRow, startCol + i, type);
-    const stemCol = startCol + Math.floor(topWidth / 2);
-    for (let i = 1; i <= stemHeight; i++) this.placeTile(startRow + i, stemCol, type);
-  }
-
-  private generateUShape(startRow: number, startCol: number, type: Tile): void {
-    const w = 3 + this.randomInt(0, 2);
-    const h = 3 + this.randomInt(0, 1);
-    for (let i = 0; i < h; i++) {
-      this.placeTile(startRow + i, startCol, type);
-      this.placeTile(startRow + i, startCol + w - 1, type);
-    }
-    for (let i = 0; i < w; i++) this.placeTile(startRow + h - 1, startCol + i, type);
-  }
-
-  private generateZigzag(startRow: number, startCol: number, type: Tile): void {
-    const segments = 2 + this.randomInt(0, 1);
-    const segLen = 2 + this.randomInt(0, 1);
-    let goingRight = this.randomBool();
-    let row = startRow;
-    let col = startCol;
-    for (let s = 0; s < segments; s++) {
-      for (let i = 0; i < segLen; i++) this.placeTile(row, col + (goingRight ? i : -i), type);
-      col += goingRight ? segLen - 1 : -(segLen - 1);
-      for (let i = 1; i < segLen; i++) this.placeTile(row + i, col, type);
-      row += segLen - 1;
-      goingRight = !goingRight;
-    }
-  }
-
-  private generateSpiral(centerRow: number, centerCol: number, type: Tile): void {
-    const spiral = [
-      [0, 0],
-      [0, 1],
-      [0, 2],
-      [0, 3],
-      [1, 3],
-      [2, 3],
-      [2, 2],
-      [2, 1],
-      [2, 0],
-      [1, 0],
-    ];
-    for (const [r, c] of spiral) this.placeTile(centerRow + r, centerCol + c, type);
-  }
-
-  // MARK: Symmetric patterns
-
-  private generateSymmetricPattern(): void {
-    const patternType = this.randomInt(0, 2);
-    const centerCol = Math.floor(this.mapWidth / 2);
-    const type = this.randomDouble() < 0.7 ? Tile.Brick : Tile.Steel;
-    if (patternType === 0) this.generateSymmetricWalls(centerCol, type);
-    else if (patternType === 1) this.generateSymmetricPillars(centerCol, type);
-    else this.generateSymmetricMaze(centerCol, type);
-  }
-
-  private generateSymmetricWalls(centerCol: number, type: Tile): void {
-    const wallRow = 8 + this.randomInt(0, 5);
-    const wallLength = 3 + this.randomInt(0, 3);
-    const offset = 3 + this.randomInt(0, 3);
-    for (let i = 0; i < wallLength; i++) {
-      this.placeTile(wallRow + i, centerCol - offset, type);
-      this.placeTile(wallRow + i, centerCol + offset - 1, type);
-    }
-  }
-
-  private generateSymmetricPillars(centerCol: number, type: Tile): void {
-    const numPillars = 2 + this.randomInt(0, 1);
-    const spacing = 4 + this.randomInt(0, 2);
-    for (let p = 0; p < numPillars; p++) {
-      const row = 6 + p * spacing;
-      const offset = 4 + this.randomInt(0, 3);
-      for (const [r, c] of [
-        [row, centerCol - offset],
-        [row + 1, centerCol - offset],
-        [row, centerCol - offset + 1],
-        [row + 1, centerCol - offset + 1],
-        [row, centerCol + offset - 2],
-        [row + 1, centerCol + offset - 2],
-        [row, centerCol + offset - 1],
-        [row + 1, centerCol + offset - 1],
-      ]) {
-        this.placeTile(r, c, type);
-      }
-    }
-  }
-
-  private generateSymmetricMaze(centerCol: number, type: Tile): void {
-    const pattern = [
-      [6, -6],
-      [6, -5],
-      [7, -5],
-      [10, -8],
-      [10, -7],
-      [11, -7],
-      [11, -6],
-      [14, -5],
-      [14, -4],
-      [14, -3],
-      [15, -3],
-    ];
-    for (const [r, c] of pattern) {
-      this.placeTile(r, centerCol + c, type);
-      this.placeTile(r, centerCol - c - 1, type);
-    }
-  }
-
-  // MARK: Corridors
-
-  private generateCorridor(): void {
-    const horizontal = this.randomBool();
-    const type = this.randomDouble() < 0.6 ? Tile.Brick : Tile.Steel;
-    if (horizontal) {
-      const row = 5 + this.randomInt(0, this.mapHeight - 13);
-      const startCol = 2 + this.randomInt(0, 4);
-      const length = 4 + this.randomInt(0, 7);
-      for (let i = 0; i < length; i++) this.placeTile(row, startCol + i, type);
-      if (length > 4) this.placeTile(row, startCol + Math.floor(length / 2), Tile.Empty);
-    } else {
-      const col = 3 + this.randomInt(0, this.mapWidth - 7);
-      const startRow = 4 + this.randomInt(0, 4);
-      const length = 3 + this.randomInt(0, 5);
-      for (let i = 0; i < length; i++) this.placeTile(startRow + i, col, type);
-      if (length > 3) this.placeTile(startRow + Math.floor(length / 2), col, Tile.Empty);
-    }
-  }
-
-  // MARK: Water
-
-  private generateWaterFeature(): void {
-    const featureType = this.randomInt(0, 2);
-    if (featureType === 0) this.generateWaterPool();
-    else if (featureType === 1) this.generateWaterRiver();
-    else this.generateWaterLake();
-  }
-
-  private generateWaterPool(): void {
-    const poolRow = 6 + this.randomInt(0, this.mapHeight - 15);
-    const poolCol = 3 + this.randomInt(0, this.mapWidth - 9);
-    const poolWidth = 2 + this.randomInt(0, 1);
-    const poolHeight = 2 + this.randomInt(0, 1);
-    for (let r = 0; r < poolHeight; r++) for (let c = 0; c < poolWidth; c++) this.placeTile(poolRow + r, poolCol + c, Tile.Water);
-  }
-
-  private generateWaterRiver(): void {
-    if (this.randomBool()) {
-      const row = 8 + this.randomInt(0, this.mapHeight - 17);
-      for (let c = 2; c <= this.mapWidth - 4; c++) {
-        const wobble = this.randomInt(-1, 1);
-        const actualRow = Math.max(1, Math.min(this.mapHeight - 2, row + wobble));
-        this.placeTile(actualRow, c, Tile.Water);
-      }
-    } else {
-      const col = 6 + this.randomInt(0, this.mapWidth - 13);
-      for (let r = 2; r <= this.mapHeight - 9; r++) {
-        const wobble = this.randomInt(-1, 1);
-        const actualCol = Math.max(1, Math.min(this.mapWidth - 2, col + wobble));
-        this.placeTile(r, actualCol, Tile.Water);
-      }
-    }
-  }
-
-  private generateWaterLake(): void {
-    const lakeRow = 8 + this.randomInt(0, this.mapHeight - 19);
-    const lakeCol = 5 + this.randomInt(0, this.mapWidth - 13);
-    const lakeSize = 3 + this.randomInt(0, 1);
-    for (let r = -lakeSize; r <= lakeSize; r++) {
-      for (let c = -lakeSize; c <= lakeSize; c++) {
-        if (r * r + c * c <= lakeSize * lakeSize) this.placeTile(lakeRow + r, lakeCol + c, Tile.Water);
-      }
-    }
-  }
-
-  private generateWaterPond(): void {
-    const pondRow = 6 + this.randomInt(0, this.mapHeight - 15);
-    const pondCol = 4 + this.randomInt(0, this.mapWidth - 11);
-    const pondWidth = 3 + this.randomInt(0, 2);
-    const pondHeight = 3 + this.randomInt(0, 2);
-    for (let r = 0; r < pondHeight; r++) for (let c = 0; c < pondWidth; c++) this.placeTile(pondRow + r, pondCol + c, Tile.Water);
-  }
-
-  // MARK: Trees
-
-  private generateTreePatch(): void {
-    const patchType = this.randomInt(0, 2);
-    if (patchType === 0) this.generateTreeCluster();
-    else if (patchType === 1) this.generateTreeLine();
-    else this.generateTreeForest();
-  }
-
-  private generateTreeCluster(): void {
-    const clusterRow = 4 + this.randomInt(0, this.mapHeight - 11);
-    const clusterCol = 3 + this.randomInt(0, this.mapWidth - 9);
-    const numTrees = 3 + this.randomInt(0, 3);
-    for (let i = 0; i < numTrees; i++) {
-      const offsetRow = this.randomInt(-1, 1);
-      const offsetCol = this.randomInt(-1, 1);
-      this.placeTile(clusterRow + offsetRow, clusterCol + offsetCol, Tile.Forest);
-    }
-  }
-
-  private generateTreeLine(): void {
-    if (this.randomBool()) {
-      const row = 3 + this.randomInt(0, this.mapHeight - 9);
-      const startCol = 2 + this.randomInt(0, 4);
-      const length = 3 + this.randomInt(0, 4);
-      for (let i = 0; i < length; i++) this.placeTile(row, startCol + i, Tile.Forest);
-    } else {
-      const col = 2 + this.randomInt(0, this.mapWidth - 7);
-      const startRow = 3 + this.randomInt(0, 4);
-      const length = 3 + this.randomInt(0, 4);
-      for (let i = 0; i < length; i++) this.placeTile(startRow + i, col, Tile.Forest);
-    }
-  }
-
-  private generateTreeForest(): void {
-    const forestRow = 5 + this.randomInt(0, this.mapHeight - 13);
-    const forestCol = 4 + this.randomInt(0, this.mapWidth - 11);
-    const forestWidth = 3 + this.randomInt(0, 2);
-    const forestHeight = 2 + this.randomInt(0, 1);
-    for (let r = 0; r < forestHeight; r++) {
-      for (let c = 0; c < forestWidth; c++) {
-        if (this.randomDouble() < 0.7) this.placeTile(forestRow + r, forestCol + c, Tile.Forest);
-      }
-    }
-  }
-
-  // MARK: Ice
-
-  private generateIcePatch(): void {
-    if (this.randomInt(0, 1) === 0) this.generateIceRink();
-    else this.generateIcePath();
-  }
-
-  private generateIceRink(): void {
-    const rinkRow = 6 + this.randomInt(0, this.mapHeight - 15);
-    const rinkCol = 4 + this.randomInt(0, this.mapWidth - 11);
-    const rinkWidth = 3 + this.randomInt(0, 2);
-    const rinkHeight = 2 + this.randomInt(0, 1);
-    for (let r = 0; r < rinkHeight; r++) for (let c = 0; c < rinkWidth; c++) this.placeTile(rinkRow + r, rinkCol + c, Tile.Ice);
-  }
-
-  private generateIcePath(): void {
-    if (this.randomBool()) {
-      const row = 8 + this.randomInt(0, this.mapHeight - 17);
-      const startCol = 3 + this.randomInt(0, 4);
-      const length = 4 + this.randomInt(0, 5);
-      for (let i = 0; i < length; i++) this.placeTile(row, startCol + i, Tile.Ice);
-    } else {
-      const col = 5 + this.randomInt(0, this.mapWidth - 11);
-      const startRow = 4 + this.randomInt(0, 4);
-      const length = 3 + this.randomInt(0, 4);
-      for (let i = 0; i < length; i++) this.placeTile(startRow + i, col, Tile.Ice);
-    }
-  }
-
-  private generateIceLake(): void {
-    const lakeRow = 8 + this.randomInt(0, this.mapHeight - 19);
-    const lakeCol = 5 + this.randomInt(0, this.mapWidth - 13);
-    const lakeWidth = 3 + this.randomInt(0, 2);
-    const lakeHeight = 3 + this.randomInt(0, 2);
-    for (let r = 0; r < lakeHeight; r++) for (let c = 0; c < lakeWidth; c++) this.placeTile(lakeRow + r, lakeCol + c, Tile.Ice);
-  }
-
-  // MARK: Scattered blocks
-
-  private generateScatteredBlocks(): void {
-    const row = 2 + this.randomInt(0, this.mapHeight - 7);
-    const col = 2 + this.randomInt(0, this.mapWidth - 5);
-    const roll = this.randomDouble();
-    const type = roll < 0.5 ? Tile.Brick : roll < 0.7 ? Tile.Steel : roll < 0.85 ? Tile.Forest : Tile.Water;
-    const size = 1 + this.randomInt(0, 1);
-    for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) this.placeTile(row + r, col + c, type);
-  }
-
   // MARK: Helpers
 
   private placeTile(row: number, col: number, type: Tile): void {
@@ -597,73 +582,15 @@ export class GameMap extends Node {
     this.tiles[row][col] = type;
   }
 
-  private percentage(type: Tile): number {
-    let total = 0;
-    let count = 0;
-    for (let row = 1; row < this.mapHeight - 1; row++) {
-      for (let col = 1; col < this.mapWidth - 1; col++) {
-        total++;
-        if (this.tiles[row][col] === type) count++;
-      }
-    }
-    return count / total;
-  }
-
-  private ensureMinimumContent(): void {
-    let attempts = 0;
-    while (this.percentage(Tile.Empty) > 0.5 && attempts < 50) {
-      switch (this.randomInt(0, 4)) {
-        case 0:
-          this.generateGeometricShape();
-          break;
-        case 1:
-          this.generateCorridor();
-          break;
-        case 2:
-          this.generateScatteredBlocks();
-          break;
-        case 3:
-          this.generateTreePatch();
-          break;
-        default:
-          for (let i = 0; i < 3; i++) this.generateScatteredBlocks();
-      }
-      attempts++;
-    }
-    if (attempts > 0) this.clearSpawnAreas();
-  }
-
-  private ensureMinimumWaterCoverage(): void {
-    let attempts = 0;
-    while (this.percentage(Tile.Water) < 0.1 && attempts < 30) {
-      if (attempts % 3 === 0) this.generateWaterPool();
-      else if (attempts % 3 === 1) this.generateWaterLake();
-      else this.generateWaterPond();
-      attempts++;
-    }
-    if (attempts > 0) this.clearSpawnAreas();
-  }
-
-  private ensureMinimumIceCoverage(): void {
-    let attempts = 0;
-    while (this.percentage(Tile.Ice) < 0.1 && attempts < 30) {
-      if (attempts % 3 === 0) this.generateIceRink();
-      else if (attempts % 3 === 1) this.generateIcePath();
-      else this.generateIceLake();
-      attempts++;
-    }
-    if (attempts > 0) this.clearSpawnAreas();
-  }
-
   private clearSpawnAreas(): void {
     const clear = (r0: number, r1: number, c0: number, c1: number) => {
       for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) this.tiles[row][col] = Tile.Empty;
     };
-    clear(1, 2, 1, 4); // Enemy spawn 1 (left)
-    clear(1, 8, 9, 17); // Enemy spawn 2 (center) - wider and taller for the boss
-    clear(1, 2, this.mapWidth - 5, this.mapWidth - 2); // Enemy spawn 3 (right)
-    clear(23, this.mapHeight - 2, 7, 9); // Player spawn
-    if (this.clearsPlayer2Spawn) clear(23, this.mapHeight - 2, 17, 19); // Player 2 spawn
+    clear(1, 3, 1, 4); // Enemy spawn 1 (left)
+    clear(1, 3, 10, 15); // Enemy spawn 2 (center): the boss is tank-sized, so a small apron is enough
+    clear(1, 3, this.mapWidth - 5, this.mapWidth - 2); // Enemy spawn 3 (right)
+    clear(22, this.mapHeight - 2, 7, 9); // Player spawn
+    if (this.clearsPlayer2Spawn) clear(22, this.mapHeight - 2, 17, 19); // Player 2 spawn
   }
 
   private createBaseProtection(): void {

@@ -452,7 +452,7 @@ export class GameScene extends Scene {
 
     // Session seed + level: deterministic but unique per game session
     const mapSeed = (this.sessionSeed + this.level * 12345) >>> 0;
-    this.gameMap = new GameMap(this.level, mapSeed, this.isTwoPlayer);
+    this.gameMap = new GameMap(this.level, mapSeed, this.isTwoPlayer, this.sessionSeed);
     GameState.currentMap = this.gameMap;
     this.gameLayer.addChild(this.gameMap);
 
