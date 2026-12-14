@@ -88,7 +88,11 @@ export interface GameSceneOptions {
   player2Score?: number;
   friend?: FriendCarry | null;
   gzhelStreak?: number;
+  /** Gzhel levels since the last boss level (or level 1), in a row or not */
+  gzhelSinceBoss?: number;
   bonusStage?: boolean;
+  /** The bonus stage was earned by 5 Gzhel levels in a row (on the rat's stage the players become birds) */
+  bonusFromStreak?: boolean;
   continues?: number;
   /** How long the previous level took to win (frames) */
   previousLevelFrames?: number;
@@ -305,7 +309,11 @@ export class GameScene extends Scene {
   private baseResident: Resident = { kind: "cat" };
   private magicSpawnedThisLevel = false;
   private readonly gzhelStreak: number;
+  /** Gzhel levels played since the last boss level (or since level 1), in a row or not:
+   *  5 of them turn the next boss level into the rat's bonus stage */
+  private readonly gzhelSinceBoss: number;
   private readonly bonusStage: boolean;
+  private readonly bonusFromStreak: boolean;
   private ufoEscapedThisLevel = false;
 
   private bossHealthBar: Node | null = null;
@@ -332,6 +340,8 @@ export class GameScene extends Scene {
     this.startSteelBase = options.startSteelBase ?? false;
     this.returningFriend = options.friend ?? null;
     this.gzhelStreak = options.gzhelStreak ?? 0;
+    this.gzhelSinceBoss = options.gzhelSinceBoss ?? 0;
+    this.bonusFromStreak = options.bonusFromStreak ?? false;
     this.level = options.level ?? 1;
     this.scores = [options.score ?? 0, options.player2Score ?? 0];
     this.initialLives = options.lives ?? 3;
@@ -417,6 +427,7 @@ export class GameScene extends Scene {
     GameState.isGzhelActive = this.showGzhelBorder;
     GameState.isAlienModeActive = this.alienMode;
     GameState.isBirdStage = this.bonusStage;
+    GameState.arePlayersBirds = this.bonusStage && this.bonusFromStreak && this.isBossLevel;
     GameState.isEasyMode = isEasyMode();
     if (this.bonusStage) this.gameLayer.addChild(makeGorodetsBorder());
     else if (this.showGzhelBorder) this.gameLayer.addChild(makeGzhelBorder());
@@ -2848,7 +2859,12 @@ export class GameScene extends Scene {
 
     // Five Gzhel levels in a row open the secret Gorodets bonus stage
     let streak = this.showGzhelBorder ? this.gzhelStreak + 1 : 0;
-    const nextIsBonus = streak >= C.gzhelLevelsForBonusStage;
+    // Five Gzhel levels since the last boss level (not necessarily in a row) make the next boss level the rat's stage
+    const interval = C.bossLevelInterval;
+    const sinceBoss = this.level % interval === 0 ? 0 : this.gzhelSinceBoss + (this.showGzhelBorder ? 1 : 0);
+    const nextIsRatStage = (this.level + 1) % interval === 0 && sinceBoss >= C.gzhelLevelsForBonusStage;
+    const streakBonus = streak >= C.gzhelLevelsForBonusStage;
+    const nextIsBonus = streakBonus || nextIsRatStage;
     if (nextIsBonus) streak = 0;
 
     this.present(
@@ -2866,7 +2882,9 @@ export class GameScene extends Scene {
         player2Score: this.scores[1],
         friend,
         gzhelStreak: streak,
+        gzhelSinceBoss: sinceBoss,
         bonusStage: nextIsBonus,
+        bonusFromStreak: streakBonus,
         continues: this.continues,
         previousLevelFrames: this.levelFrames,
       }),

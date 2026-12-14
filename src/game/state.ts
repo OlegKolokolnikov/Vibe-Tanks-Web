@@ -6,6 +6,8 @@ export const GameState = {
   isEasyMode: false,
   /** Secret Gorodets bonus stage: enemy tanks are drawn as painted birds */
   isBirdStage: false,
+  /** Rat's stage reached by 5 Gzhel levels in a row: the players are birds too (in their own colors) */
+  arePlayersBirds: false,
   /** Gzhel level (friend tank, black cat) */
   isGzhelActive: false,
   /** Alien mode (after a UFO egg): many heavy tanks and the small alien */

@@ -104,7 +104,7 @@ function alienTextures(size: number): Texture[] {
 
 /** Tank drawn into a texture (y up inside, like SpriteKit) */
 function renderTankTexture(size: number, mainColor: Color, darkColor: Color, isPlayer: boolean, enemyType: EnemyType, trackOffset = 0): Texture {
-  if (!isPlayer && GameState.isBirdStage && enemyType !== EnemyType.Gzhel && enemyType !== EnemyType.Alien) {
+  if ((isPlayer && GameState.arePlayersBirds) || (!isPlayer && GameState.isBirdStage && enemyType !== EnemyType.Gzhel && enemyType !== EnemyType.Alien)) {
     return renderBirdTexture(size, mainColor, darkColor, enemyType, trackOffset > 0);
   }
   const scale = size / C.tankSize;
