@@ -24,6 +24,8 @@ export interface CheatConfig {
   playerFireRate: number;
   playerLives: number;
   startLevel: number;
+  /** Score every player starts the game with */
+  startScore: number;
 
   // Power-ups every player starts the game with
   stars: number;
@@ -63,6 +65,7 @@ export function defaultCheatConfig(): CheatConfig {
     playerFireRate: 1,
     playerLives: 3,
     startLevel: 1,
+    startScore: 0,
     stars: 0,
     machineguns: 0,
     cars: 0,
@@ -103,6 +106,7 @@ class CheatSettingsStore {
   readonly levelSteps = [...range(1, 10), 15, 20, 25, 30, 40, 50, 75, 100];
   readonly enemyCountSteps = [0, 1, 5, 10, 20, 30, 50, 75, 100, 200, 500, 1000];
   readonly onScreenSteps = range(0, 20);
+  readonly scoreSteps = [0, 500, 1000, 5000, 9000, 9900, 9990, 20000, 50000];
 
   /** Entered the Konami code since the page was loaded */
   isUnlocked = false;

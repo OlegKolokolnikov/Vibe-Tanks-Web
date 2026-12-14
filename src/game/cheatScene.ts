@@ -92,6 +92,7 @@ function rowsFor(page: Page): Row[] {
         listRow("FIRE RATE", "playerFireRate", S.factorSteps, factor),
         listRow("LIVES", "playerLives", S.livesSteps),
         listRow("START LEVEL", "startLevel", S.levelSteps),
+        listRow("START SCORE", "startScore", S.scoreSteps),
       ];
     case Page.PowerUps:
       return [

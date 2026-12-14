@@ -22,6 +22,7 @@ export enum PowerUpType {
   Laser = "laser", // Only dropped by the alien: shots of light pass through walls
   Magic = "magic", // Very rare: protects from the enemies' bomb and freeze
   Cheese = "cheese", // Once on the boss bonus stage (the rat's): 11 extra lives and an invincible base until the level ends
+  Lightning = "lightning", // Red lightning for reaching 10000 points: kills every enemy and ends the round with a rainbow
   // Level-clear bonuses (appear when the last enemy dies)
   Strawberry = "strawberry", // +50 points
   Banana = "banana", // +75 points
@@ -73,6 +74,8 @@ export function colorForType(type: PowerUpType): Color {
       return rgb(0.55, 0.2, 0.85);
     case PowerUpType.Cheese:
       return rgb(1.0, 0.82, 0.2);
+    case PowerUpType.Lightning:
+      return Colors.red;
     case PowerUpType.Strawberry:
       return Colors.red;
     case PowerUpType.Banana:
@@ -84,6 +87,16 @@ export function colorForType(type: PowerUpType): Color {
     case PowerUpType.Icecream:
       return rgb(1.0, 0.6, 0.8);
   }
+}
+
+/** Zigzag lightning bolt shape, about 24 points tall (y up) */
+function boltPath(): Path {
+  const points = [
+    [3, 13], [-7, -1], [-1, -1], [-4, -13], [7, 3], [1, 3], [5, 13],
+  ];
+  const path = new Path().moveTo(points[0][0], points[0][1]);
+  for (const [x, y] of points.slice(1)) path.lineTo(x, y);
+  return path.close();
 }
 
 export function iconForType(type: PowerUpType): string {
@@ -118,6 +131,8 @@ export function iconForType(type: PowerUpType): string {
       return "🔮";
     case PowerUpType.Cheese:
       return "🧀";
+    case PowerUpType.Lightning:
+      return "⚡";
     case PowerUpType.Strawberry:
       return "🍓";
     case PowerUpType.Banana:
@@ -142,7 +157,7 @@ export class PowerUp extends Node {
 
   /** Only players can take it (level-clear bonuses, the boss's question mark, magic, cheese), and the level waits for it */
   get isPlayersOnly(): boolean {
-    return isLevelBonus(this.type) || this.isMystery || this.type === PowerUpType.Magic || this.type === PowerUpType.Cheese;
+    return isLevelBonus(this.type) || this.isMystery || this.type === PowerUpType.Magic || this.type === PowerUpType.Cheese || this.type === PowerUpType.Lightning;
   }
 
   constructor(position: Point, type?: PowerUpType, mystery = false) {
@@ -150,7 +165,7 @@ export class PowerUp extends Node {
     this.type = type ?? PowerUp.randomType();
     this.isMystery = mystery;
     // Level-clear bonuses, the question mark and the cheese stay until the level ends
-    this.lifetime = isLevelBonus(this.type) || mystery || this.type === PowerUpType.Cheese ? Number.MAX_SAFE_INTEGER : C.powerUpLifetime;
+    this.lifetime = isLevelBonus(this.type) || mystery || this.type === PowerUpType.Cheese || this.type === PowerUpType.Lightning ? Number.MAX_SAFE_INTEGER : C.powerUpLifetime;
     this.position = { ...position };
     this.zPosition = 8;
     this.drawPowerUp();
@@ -166,6 +181,8 @@ export class PowerUp extends Node {
       this.drawLevelBonus();
     } else if (this.type === PowerUpType.Cheese) {
       this.drawCheese();
+    } else if (this.type === PowerUpType.Lightning) {
+      this.drawLightning();
     } else {
       const background = ShapeNode.rect(this.size.width, this.size.height, 4);
       background.fillColor = colorForType(this.type);
@@ -178,6 +195,41 @@ export class PowerUp extends Node {
       icon.verticalAlignmentMode = "center";
       this.addChild(icon);
     }
+  }
+
+  /** Red lightning bolt with a pulsing red glow, flickering white now and then */
+  private drawLightning(): void {
+    const glow = ShapeNode.circle(16);
+    glow.fillColor = rgb(1.0, 0.1, 0.1, 0.3);
+    glow.strokeColor = rgb(1.0, 0.3, 0.3, 0.8);
+    glow.lineWidth = 1.5;
+    glow.zPosition = -1;
+    this.addChild(glow);
+    glow.run(
+      Action.repeatForever(
+        Action.sequence([
+          Action.group([Action.scaleTo(1.25, 0.3), Action.fadeAlpha(1.0, 0.3)]),
+          Action.group([Action.scaleTo(0.9, 0.3), Action.fadeAlpha(0.5, 0.3)]),
+        ]),
+      ),
+    );
+
+    const red = rgb(0.95, 0.05, 0.05);
+    const bolt = new ShapeNode(boltPath());
+    bolt.fillColor = red;
+    bolt.strokeColor = rgb(1.0, 0.85, 0.3);
+    bolt.lineWidth = 1.5;
+    this.addChild(bolt);
+    bolt.run(
+      Action.repeatForever(
+        Action.sequence([
+          Action.wait(0.7),
+          Action.run(() => (bolt.fillColor = Colors.white)),
+          Action.wait(0.06),
+          Action.run(() => (bolt.fillColor = red)),
+        ]),
+      ),
+    );
   }
 
   /** Yellow cheese wedge with holes and a pulsing golden glow */

@@ -145,6 +145,12 @@ export class EnemySpawner {
     return this.spawnedCount >= this.totalEnemies && currentEnemies.length === 0 && this.extraEnemiesToSpawn === 0;
   }
 
+  /** Red lightning: nobody else comes this level */
+  cancelRemaining(): void {
+    this.spawnedCount = Math.max(this.spawnedCount, this.totalEnemies);
+    this.extraEnemiesToSpawn = 0;
+  }
+
   get remainingEnemies(): number {
     return this.totalEnemies - this.spawnedCount + this.extraEnemiesToSpawn;
   }

@@ -13,6 +13,7 @@ type SoundName =
   | "tree_burn"
   | "laser"
   | "powerup_spawn"
+  | "celebration"
   | "explanation_music";
 
 /** Relative volume of each sound (the actual volume is this times the master volume) */
@@ -29,6 +30,7 @@ const BASE_VOLUME: Record<SoundName, number> = {
   tree_burn: 0.5,
   laser: 0.4,
   powerup_spawn: 0.5,
+  celebration: 0.7,
   explanation_music: 0.3,
 };
 
@@ -195,6 +197,10 @@ class SoundManagerImpl {
   }
   playPowerUpSpawn(): void {
     this.play("powerup_spawn");
+  }
+  /** A player reached 10000 points */
+  playCelebration(): void {
+    this.play("celebration");
   }
   playPowerUp(): void {
     this.playPowerUpSpawn();

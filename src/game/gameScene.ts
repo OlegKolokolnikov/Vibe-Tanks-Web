@@ -120,6 +120,9 @@ const BUTTON_HEIGHT = 45;
 
 /** Easy mode: after 3 consecutive losses */
 let consecutiveLosses = 0;
+/** Red lightnings earned by reaching 10000 points and not picked up yet (one waits on the field at a time,
+ *  an unused one comes back on the next level) */
+let lightningsOwed = 0;
 function setConsecutiveLosses(value: number): void {
   consecutiveLosses = value;
   GameState.isEasyMode = isEasyMode();
@@ -521,9 +524,11 @@ export class GameScene extends Scene {
   /** Start a new game from the menu or NEW GAME: cheats set the level, lives and power-ups */
   static newGame(size: Size, playerCount: number): GameScene {
     const cheats = CheatSettings.active;
+    lightningsOwed = 0;
     return new GameScene(size, {
       level: cheats.startLevel,
-      score: 0,
+      score: cheats.startScore,
+      player2Score: cheats.startScore,
       lives: GameScene.startLives(),
       sessionSeed: randomInt(1, 2 ** 31 - 1),
       powerUps: GameScene.startPowerUps(),
@@ -748,6 +753,7 @@ export class GameScene extends Scene {
     this.updateEasterEgg();
     this.updateGoldSpawn();
     this.updateCheeseSpawn();
+    this.updateLightningSpawn();
     this.alienEyes?.update(this.gameMap, this.allTanks,
       this.bullets.filter((b) => !b.isFromEnemy && !b.isFromGzhel && !this.isBulletRemoved(b)));
     this.checkAllCollisions();
@@ -1426,6 +1432,99 @@ export class GameScene extends Scene {
     SoundManager.playPowerUpSpawn();
   }
 
+  /** A player reached 10000 points: the red lightning waits on the field until a player takes it */
+  private updateLightningSpawn(): void {
+    if (lightningsOwed <= 0 || this.victoryDelayTimer !== 0 || this.powerUps.some((p) => p.type === PowerUpType.Lightning)) return;
+    const lightning = new PowerUp(this.findRandomEmptyPosition(), PowerUpType.Lightning);
+    lightning.zPosition = 16; // Above the forest: never hidden under the trees
+    this.powerUps.push(lightning);
+    this.gameLayer.addChild(lightning);
+    SoundManager.playPowerUpSpawn();
+  }
+
+  /** Red lightning taken: bolts strike every enemy, nobody else comes, a rainbow shows and the round ends */
+  private strikeLightning(): void {
+    for (const enemy of this.enemyTanks) {
+      if (enemy.isAlive) {
+        this.showLightningBolt(enemy.position);
+        // No score or kill credit, like the bomb
+        while (enemy.isAlive) enemy.damage(true, true);
+      }
+      enemy.removeFromParent();
+    }
+    this.enemyTanks = [];
+    this.invalidateAllTanksCache();
+    this.enemySpawner.cancelRemaining();
+    this.pendingFriends = [];
+    this.bossHealthBar?.removeFromParent();
+    this.bossHealthBar = null;
+
+    // Red flash over the battlefield
+    const cs = this.cs;
+    const flash = new SpriteNode(null, Colors.red, { width: this.size.width * cs * 2, height: this.size.height * cs * 2 });
+    flash.zPosition = 140;
+    flash.alpha = 0.6;
+    this.gameCamera.addChild(flash);
+    flash.run(Action.sequence([Action.fadeOut(0.5), Action.removeFromParent()]));
+
+    this.showRainbow();
+    this.showEffect("⚡ LIGHTNING! ROUND OVER! ⚡", Colors.red);
+    // Short wait to enjoy the rainbow, then the level is won (no fruit bonuses this time)
+    this.victoryDelayTimer = Math.max(this.victoryDelayTimer, C.lightningRainbowFrames);
+  }
+
+  /** A jagged red bolt from the top of the field down to the target */
+  private showLightningBolt(target: Point): void {
+    const top = C.gameHeight;
+    let x = target.x + randomIn(-40, 40);
+    const path = new Path().moveTo(x, top);
+    const steps = 8;
+    for (let i = 1; i <= steps; i++) {
+      const jitter = i === steps ? 0 : randomIn(-14, 14);
+      x = x + (target.x - x) / (steps - i + 1) + jitter;
+      path.lineTo(x, top + (target.y - top) * (i / steps));
+    }
+    for (const [width, color] of [
+      [7, rgb(1, 0.1, 0.1, 0.6)],
+      [2.5, Colors.white],
+    ] as [number, Color][]) {
+      const bolt = new ShapeNode(path);
+      bolt.strokeColor = color;
+      bolt.lineWidth = width;
+      bolt.lineCap = "round";
+      bolt.zPosition = 120;
+      this.gameLayer.addChild(bolt);
+      bolt.run(Action.sequence([Action.wait(0.15), Action.fadeOut(0.35), Action.removeFromParent()]));
+    }
+  }
+
+  /** Rainbow arching over the battlefield until the level ends */
+  private showRainbow(): void {
+    const colors = [
+      rgb(0.95, 0.1, 0.1, 0.85),
+      rgb(1.0, 0.55, 0.0, 0.85),
+      rgb(1.0, 0.9, 0.1, 0.85),
+      rgb(0.15, 0.8, 0.2, 0.85),
+      rgb(0.1, 0.6, 1.0, 0.85),
+      rgb(0.25, 0.2, 0.85, 0.85),
+      rgb(0.6, 0.2, 0.85, 0.85),
+    ];
+    const rainbow = new Node();
+    rainbow.zPosition = 110;
+    rainbow.alpha = 0;
+    const band = C.tileSize * 0.55;
+    const outer = C.gameWidth * 0.44;
+    colors.forEach((color, i) => {
+      const arc = new ShapeNode(new Path().arc(0, 0, outer - i * band, 0, Math.PI));
+      arc.position = { x: C.gameWidth / 2, y: C.gameHeight * 0.3 };
+      arc.strokeColor = color;
+      arc.lineWidth = band + 1;
+      rainbow.addChild(arc);
+    });
+    this.gameLayer.addChild(rainbow);
+    rainbow.run(Action.fadeIn(0.6));
+  }
+
   private spawnGold(): void {
     this.goldSpawnedThisLevel = true;
     const gold = new PowerUp(this.findRandomEmptyPosition(), PowerUpType.Gold);
@@ -1761,7 +1860,7 @@ export class GameScene extends Scene {
         this.handleEnemyGoldCollection(enemy);
         break;
       default:
-        break; // Laser, level bonuses, magic and cheese: never collected by enemies
+        break; // Laser, level bonuses, magic, cheese and lightning: never collected by enemies
     }
   }
 
@@ -1898,6 +1997,10 @@ export class GameScene extends Scene {
         this.baseInvincible = true;
         this.base.makeInvincible();
         this.showEffect(`🧀 +${C.cheeseLivesBonus} LIVES! BASE INVINCIBLE!`, Colors.yellow);
+        return;
+      case PowerUpType.Lightning:
+        lightningsOwed = Math.max(lightningsOwed - 1, 0);
+        this.strikeLightning();
         return;
       default:
         break;
@@ -2734,6 +2837,12 @@ export class GameScene extends Scene {
     const oldMilestone = GameScene.lifeMilestones(this.scores[index]);
     this.scores[index] += points;
     const newMilestone = GameScene.lifeMilestones(this.scores[index]);
+    // 10000 points: a celebration fanfare and the red lightning appears on the field
+    if (this.scores[index] - points < C.lightningScore && this.scores[index] >= C.lightningScore) {
+      lightningsOwed += 1;
+      SoundManager.playCelebration();
+      this.showEffect(`🎉 ${C.lightningScore} POINTS! ⚡`, Colors.red);
+    }
     if (newMilestone > oldMilestone) {
       const bonusLives = newMilestone - oldMilestone;
       (index === 1 ? this.player2Tank : this.playerTank)?.addLives(bonusLives);
