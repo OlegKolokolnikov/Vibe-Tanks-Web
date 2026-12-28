@@ -483,7 +483,8 @@ export class GameScene extends Scene {
     this.baseResident = resident;
     this.base = new Base(basePosition, resident, this.alienMode && isBossLevel);
     this.gameLayer.addChild(this.base);
-    if (this.alienMode && !this.bonusStage) {
+    // (on the rat's stage after an escaped UFO: a red rat and the red alien's eyes)
+    if (this.alienMode) {
       this.alienEyes = new AlienEyes(!isBossLevel);
       this.gameMap.addChild(this.alienEyes);
     }

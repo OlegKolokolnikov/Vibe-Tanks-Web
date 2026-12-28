@@ -44,7 +44,7 @@ export class Base extends Node {
   private readonly baseSize = C.tileSize; // Fits inside the protection walls
   private catNode: Node | null = null;
   private readonly resident: Resident;
-  /** Red alien instead of the green one (alien mode on a boss level) */
+  /** Red alien instead of the green one (alien mode on a boss level); on the rat's stage, a red rat */
   private readonly isRedAlien: boolean;
 
   constructor(position: Point, resident: Resident = { kind: "cat" }, redAlien = false) {
@@ -451,13 +451,14 @@ export class Base extends Node {
     );
   }
 
-  /** Grey rat sitting up on the rug (boss bonus stage), twitching its whiskers */
+  /** Grey rat sitting up on the rug (boss bonus stage), twitching its whiskers.
+   *  Red when the UFO escaped the level before (alien mode on the rat's stage) */
   private drawRat(): void {
     this.addRug();
 
-    const fur = rgb(0.58, 0.58, 0.62);
-    const darkFur = rgb(0.35, 0.35, 0.4);
-    const lightFur = rgb(0.82, 0.82, 0.85);
+    const fur = this.isRedAlien ? rgb(0.9, 0.25, 0.25) : rgb(0.58, 0.58, 0.62);
+    const darkFur = this.isRedAlien ? rgb(0.6, 0.1, 0.1) : rgb(0.35, 0.35, 0.4);
+    const lightFur = this.isRedAlien ? rgb(1.0, 0.6, 0.55) : rgb(0.82, 0.82, 0.85);
     const pink = rgb(1.0, 0.62, 0.7);
     const rat = new Node();
     rat.name = "resident";
