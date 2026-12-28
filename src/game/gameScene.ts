@@ -1268,6 +1268,7 @@ export class GameScene extends Scene {
 
   /** A bullet spawned inside a wall hits it at once (and is never added) */
   private addBulletsWithSpawnCheck(newBullets: Bullet[]): void {
+    this.keepBurstBeforeObstacles(newBullets);
     for (const bullet of newBullets) {
       if (!bullet.isLaser && this.gameMap.checkBulletCollision(bullet.position, bullet.power).hit) {
         bullet.owner?.bulletDestroyed(bullet, true);
@@ -1275,6 +1276,37 @@ export class GameScene extends Scene {
       }
       this.bullets.push(bullet);
       this.gameLayer.addChild(bullet);
+    }
+  }
+
+  /** A machinegun burst is placed in a line ahead of the muzzle. Up close, the far bullets would
+   *  land past a wall or the tank being shot at: they'd skip the wall, miss the target and keep the
+   *  burst (one shot) in the air, so the tank couldn't fire again. A bullet whose spot lies past an
+   *  obstacle starts at the bullet before it instead, so the whole burst hits what is in front. */
+  private keepBurstBeforeObstacles(burst: Bullet[]): void {
+    if (burst.length < 2 || burst[0].isLaser) return;
+    const first = burst[0];
+    // Enemy bullets fly through other enemies; everyone else's are stopped by any tank
+    const targets = this.allTanks.filter((t) => t !== first.owner && t.isAlive && !(first.isFromEnemy && this.enemyTanks.includes(t)));
+    const reach = (t: Tank) => t.size.width / 2 + C.bulletSize / 2;
+    const step = 4;
+    for (let i = 1; i < burst.length; i++) {
+      const from = { ...burst[i - 1].position };
+      const to = burst[i].position;
+      const length = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
+      let blocked = false;
+      for (let d = step; d <= length && !blocked; d += step) {
+        const t = d / length;
+        const p = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+        const tile = this.gameMap.getTile(p);
+        blocked = tile === Tile.Brick || tile === Tile.Steel ||
+          this.base.checkCollision(p) ||
+          targets.some((k) => Math.abs(p.x - k.position.x) < reach(k) && Math.abs(p.y - k.position.y) < reach(k));
+      }
+      if (blocked) {
+        for (const b of burst.slice(i)) b.position = { ...from };
+        return;
+      }
     }
   }
 
@@ -1687,7 +1719,9 @@ export class GameScene extends Scene {
           if (!other.isLaser && other.isFromEnemy !== laser.isFromEnemy && laser.collidesWithBullet(other)) toRemove.add(other);
           continue;
         }
-        if (a.collidesWithBullet(b)) {
+        // Shots of the same side fly through each other (a fast machinegun's
+        // next burst used to catch up with the last one and wipe both out)
+        if (a.isFromEnemy !== b.isFromEnemy && a.collidesWithBullet(b)) {
           toRemove.add(a);
           toRemove.add(b);
           break;
