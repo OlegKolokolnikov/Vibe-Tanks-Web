@@ -103,7 +103,10 @@ function alienTextures(size: number): Texture[] {
 }
 
 /** Tank drawn into a texture (y up inside, like SpriteKit) */
-function renderTankTexture(size: number, mainColor: Color, darkColor: Color, isPlayer: boolean, enemyType: EnemyType, trackOffset = 0): Texture {
+/** How much wider a fat (GUN) player tank is drawn */
+const fatWidthScale = 1.2;
+
+function renderTankTexture(size: number, mainColor: Color, darkColor: Color, isPlayer: boolean, enemyType: EnemyType, trackOffset = 0, fat = false): Texture {
   if ((isPlayer && GameState.arePlayersBirds) || (!isPlayer && GameState.isBirdStage && enemyType !== EnemyType.Gzhel && enemyType !== EnemyType.Alien)) {
     return renderBirdTexture(size, mainColor, darkColor, enemyType, trackOffset > 0);
   }
@@ -144,7 +147,7 @@ function renderTankTexture(size: number, mainColor: Color, darkColor: Color, isP
     ctx.strokeRect(hullLeft, hullBottom, hullWidth, hullTop - hullBottom);
 
     // Turret
-    const turretRadius = 6 * scale;
+    const turretRadius = (fat ? 7.5 : 6) * scale;
     const turretCenterY = center - 1 * scale;
     fill(ctx, mainColor);
     fillEllipse(ctx, center - turretRadius, turretCenterY - turretRadius, turretRadius * 2, turretRadius * 2);
@@ -152,7 +155,7 @@ function renderTankTexture(size: number, mainColor: Color, darkColor: Color, isP
     strokeEllipse(ctx, center - turretRadius, turretCenterY - turretRadius, turretRadius * 2, turretRadius * 2);
 
     // Gun barrel
-    const barrelWidth = 4 * scale;
+    const barrelWidth = (fat ? 5 : 4) * scale;
     const barrelLength = size / 2 + 2 * scale;
     const barrelStartY = turretCenterY + turretRadius - 2 * scale;
     fill(ctx, darkColor);
@@ -379,7 +382,20 @@ export class Tank extends Node {
   moveSpeed: number;
 
   // Combat
-  bulletPower = 1;
+  private _bulletPower = 1;
+  get bulletPower(): number {
+    return this._bulletPower;
+  }
+  set bulletPower(value: number) {
+    const wasFat = this.isFat;
+    this._bulletPower = value;
+    // The player's GUN makes the tank fat: redraw when it is gained or lost
+    if (this.isFat !== wasFat) this.drawTank();
+  }
+  /** Player with the GUN power-up: drawn fat, and the gun works as an extra life */
+  get isFat(): boolean {
+    return this.isPlayer && this._bulletPower >= 2;
+  }
   /** Shots still on the field. A machinegun burst counts as one shot. */
   activeBullets = 0;
   maxBullets = C.maxBulletsPerTank;
@@ -544,9 +560,10 @@ export class Tank extends Node {
 
     const scale = tankSize / C.tankSize;
     for (let i = 0; i < 2; i++) {
-      this.cachedTextures.push(renderTankTexture(tankSize, mainColor, darkColor, this.isPlayer, this.enemyType, i * 2.5 * scale));
+      this.cachedTextures.push(renderTankTexture(tankSize, mainColor, darkColor, this.isPlayer, this.enemyType, i * 2.5 * scale, this.isFat));
     }
-    const tankSprite = new SpriteNode(this.cachedTextures[0], Colors.white, { width: tankSize, height: tankSize });
+    // Fat (GUN) tank: wider across, same length; the hitbox doesn't change
+    const tankSprite = new SpriteNode(this.cachedTextures[0], Colors.white, { width: tankSize * (this.isFat ? fatWidthScale : 1), height: tankSize });
     tankSprite.name = "tankBody";
     this.addChild(tankSprite);
 
@@ -884,6 +901,14 @@ export class Tank extends Node {
   damage(bypassShip = false, bypassShield = false): void {
     if (!this.isAlive) return;
     if (this.hasShield && !bypassShield) return;
+
+    // The player's GUN is an extra life: a hit takes the gun (the tank slims down)
+    // instead of the tank (not against a bomb, which also goes through ship and shield)
+    if (this.isFat && !bypassShip) {
+      this.bulletPower = 1; // Redraws the tank normal size
+      this.flash(Colors.orange);
+      return;
+    }
 
     // Ship: the first hit only takes the ship (unless bypassed by a bomb)
     if (this.canSwim && !bypassShip) {
