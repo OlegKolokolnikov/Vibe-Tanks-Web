@@ -963,6 +963,14 @@ export class GameMap extends Node {
     }
   }
 
+  /**
+   * True while any destructible block (brick, steel incl. the border, forest) is left.
+   * Water and ice can't be destroyed, so they don't count.
+   */
+  get hasBlocksLeft(): boolean {
+    return this.tiles.some((row) => row.some((t) => t === Tile.Brick || t === Tile.Steel || t === Tile.Forest));
+  }
+
   /** Destroy a forest tile (SAW power-up) */
   destroyForest(position: Point): boolean {
     const index = this.tileIndex(position);

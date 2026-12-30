@@ -81,6 +81,7 @@ export const C = {
   ballPoints: 90,
   watermelonPoints: 55,
   icecreamPoints: 33,
+  mapClearedPoints: 100, // Player destroyed the last block of the level
   watermelonTimeLimit: 3600, // Level won within 1 minute (frames)
   ballSpeedBoost: 0.15, // Start speed per ball
   ballMaxBaseSpeed: 1.6, // Start speed cap

@@ -284,6 +284,8 @@ export class GameScene extends Scene {
   private bombUsedThisLevel = false;
   /** Frames played this level until the last enemy died (paused time doesn't count) */
   private levelFrames = 0;
+  /** The bonus for destroying the level's last block is given once per level */
+  private mapClearedAwarded = false;
   /** How long the previous level took to win (null on the first level or after a continue) */
   private readonly previousLevelFrames: number | null;
   private levelBonusesSpawned = false;
@@ -1246,8 +1248,23 @@ export class GameScene extends Scene {
     const half = tank.size.width / 2;
     const p = tank.position;
     for (const pos of [p, { x: p.x - half, y: p.y }, { x: p.x + half, y: p.y }, { x: p.x, y: p.y - half }, { x: p.x, y: p.y + half }]) {
-      this.gameMap.destroyForest(pos);
+      if (this.gameMap.destroyForest(pos) && tank.isPlayer) this.awardIfMapCleared(tank);
     }
+  }
+
+  /** A player just destroyed a block: if it was the last one on the level, they get the bonus */
+  private awardIfMapCleared(player: Tank | null): void {
+    if (this.mapClearedAwarded || this.gameMap.hasBlocksLeft) return;
+    this.mapClearedAwarded = true;
+    this.showEffect(`+${C.mapClearedPoints} ALL BLOCKS DESTROYED!`, Colors.yellow);
+    this.addScore(C.mapClearedPoints, player);
+  }
+
+  /** Bullet against the map's walls; true if it hit one */
+  private bulletHitsMap(bullet: Bullet): boolean {
+    const { hit, tileDestroyed } = this.gameMap.checkBulletCollision(bullet.position, bullet.power);
+    if (tileDestroyed && !bullet.isFromEnemy && !bullet.isFromGzhel) this.awardIfMapCleared(bullet.owner);
+    return hit;
   }
 
   private updateBullets(): void {
@@ -1260,7 +1277,7 @@ export class GameScene extends Scene {
         continue;
       }
       if (bullet.isLaser) continue; // Laser light passes through walls
-      if (this.gameMap.checkBulletCollision(bullet.position, bullet.power).hit) hitObstacle.push(bullet);
+      if (this.bulletHitsMap(bullet)) hitObstacle.push(bullet);
     }
     for (const b of outOfBounds) this.removeBullet(b, false);
     for (const b of hitObstacle) this.removeBullet(b, true);
@@ -1270,7 +1287,7 @@ export class GameScene extends Scene {
   private addBulletsWithSpawnCheck(newBullets: Bullet[]): void {
     this.keepBurstBeforeObstacles(newBullets);
     for (const bullet of newBullets) {
-      if (!bullet.isLaser && this.gameMap.checkBulletCollision(bullet.position, bullet.power).hit) {
+      if (!bullet.isLaser && this.bulletHitsMap(bullet)) {
         bullet.owner?.bulletDestroyed(bullet, true);
         continue;
       }
